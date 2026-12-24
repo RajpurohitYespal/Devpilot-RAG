@@ -40,6 +40,45 @@ public class GitHubService {
                 .body(JsonNode.class);
     }
 
+    public JsonNode getRepoDetails(String accessToken, String owner, String repo) {
+
+        return restClient.get()
+                .uri("/repos/{owner}/{repo}", owner, repo)
+                .header("Authorization", "Bearer " + accessToken)
+                .retrieve()
+                .body(JsonNode.class);
+    }
+
+    public JsonNode getBranches(String accessToken, String owner, String repo)
+    {
+        return restClient.get()
+                .uri("/repos/{owner}/{repo}/branches", owner, repo)
+                .header("Authorization", "Bearer " + accessToken)
+                .retrieve()
+                .body(JsonNode.class);
+    }
+
+    public JsonNode getContents(String accessToken, String owner, String repo, String path) {
+
+        String endpoint = path == null || path.isBlank()
+                ? "/repos/{owner}/{repo}/contents"
+                : "/repos/{owner}/{repo}/contents/{path}";
+
+        if (path == null || path.isBlank()) {
+            return restClient.get()
+                    .uri(endpoint, owner, repo)
+                    .header("Authorization", "Bearer " + accessToken)
+                    .retrieve()
+                    .body(JsonNode.class);
+        }
+
+        return restClient.get()
+                .uri(endpoint, owner, repo, path)
+                .header("Authorization", "Bearer " + accessToken)
+                .retrieve()
+                .body(JsonNode.class);
+    }
+
     public List<JsonNode> getAllRepos(String accessToken) {
 
         List<JsonNode> repositories = new ArrayList<>();
