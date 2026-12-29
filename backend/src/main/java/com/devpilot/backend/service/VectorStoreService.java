@@ -1,8 +1,8 @@
-package com.devpilot.backend.service;
 
+package com.devpilot.backend.service;
 import com.devpilot.backend.dto.CodeChunk;
-import lombok.RequiredArgsConstructor;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.stereotype.Service;
 
@@ -10,26 +10,60 @@ import java.util.List;
 import java.util.Map;
 
 @Service
-@RequiredArgsConstructor
 public class VectorStoreService {
 
     private final VectorStore vectorStore;
 
+    public VectorStoreService(VectorStore vectorStore) {
+        this.vectorStore = vectorStore;
+    }
 
+    // Delete old chunks and store the latest repository chunks
+    public void replaceRepositoryChunks(
+            List<CodeChunk> chunks,
+            String owner,
+            String repo
+    ) {
 
-    public void storeChunks(List<CodeChunk> chunks) {
+        if (chunks == null || chunks.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Cannot index an empty repository."
+            );
+        }
 
+        // 1. Delete previously indexed chunks for this repository
+        String filter = "repoOwner == '" + owner
+                + "' && repoName == '" + repo + "'";
+
+        vectorStore.delete(filter);
+
+        // 2. Convert CodeChunks into Documents
         List<Document> documents = chunks.stream()
                 .map(chunk -> new Document(
                         chunk.content(),
                         Map.of(
                                 "filePath", chunk.filePath(),
                                 "startLine", chunk.startLine(),
-                                "endLine", chunk.endLine()
+                                "endLine", chunk.endLine(),
+                                "repoOwner", owner,
+                                "repoName", repo
                         )
                 ))
                 .toList();
 
+        // 3. Generate embeddings and store documents in PGVector
         vectorStore.add(documents);
+    }
+
+    // Semantic search
+    public List<Document> searchSimilarChunks(String query) {
+
+        SearchRequest searchRequest = SearchRequest.builder()
+                .query(query)
+                .topK(5)
+                .similarityThreshold(0.70)
+                .build();
+
+        return vectorStore.similaritySearch(searchRequest);
     }
 }

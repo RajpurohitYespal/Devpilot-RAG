@@ -15,7 +15,10 @@ public class SecurityConfig {
         http
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/embeddings").permitAll()
+                        .requestMatchers(
+                                "/api/embeddings",
+                                "/api/search"
+                        ).permitAll()
                         .anyRequest().authenticated()
                 )
                 .oauth2Login(Customizer.withDefaults())

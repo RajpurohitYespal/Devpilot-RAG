@@ -157,6 +157,7 @@ public class GitHubController {
         return codeChunkingService.chunkRepository(files).size();
     }
 
+
     @PostMapping("/repos/{owner}/{repo}/index")
     public String indexRepository(
             @RegisteredOAuth2AuthorizedClient("github")
@@ -164,18 +165,28 @@ public class GitHubController {
             @PathVariable String owner,
             @PathVariable String repo
     ) {
+
         String accessToken = authorizedClient
                 .getAccessToken()
                 .getTokenValue();
 
+        // 1. Fetch repository files
         List<RepositoryFile> files =
-                gitHubService.getRepositoryFiles(accessToken, owner, repo);
+                gitHubService.getRepositoryFiles(
+                        accessToken, owner, repo
+                );
 
+        // 2. Split files into code chunks
         List<CodeChunk> chunks =
                 codeChunkingService.chunkRepository(files);
 
-        vectorStoreService.storeChunks(chunks);
+        // 3. Replace previously indexed repository chunks
+        vectorStoreService.replaceRepositoryChunks(
+                chunks, owner, repo
+        );
 
-        return "Repository indexed successfully. Total chunks: " + chunks.size();
+        return "Repository indexed successfully. Total chunks: "
+                + chunks.size();
     }
+
 }
