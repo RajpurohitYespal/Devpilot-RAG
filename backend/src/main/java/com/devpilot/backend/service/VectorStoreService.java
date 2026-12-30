@@ -5,7 +5,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.stereotype.Service;
-
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import java.util.List;
 import java.util.Map;
 
@@ -56,14 +56,69 @@ public class VectorStoreService {
     }
 
     // Semantic search
-    public List<Document> searchSimilarChunks(String query) {
+
+
+    public List<Document> searchSimilarChunks(
+            String query,
+            String owner,
+            String repo
+    ) {
+        String filterExpression =
+                "repoOwner == '" + owner +
+                        "' && repoName == '" + repo + "'";
 
         SearchRequest searchRequest = SearchRequest.builder()
                 .query(query)
                 .topK(5)
                 .similarityThreshold(0.70)
+                .filterExpression(filterExpression)
                 .build();
 
         return vectorStore.similaritySearch(searchRequest);
     }
+
+    public void replaceFileChunks(
+            List<CodeChunk> chunks,
+            String owner,
+            String repo,
+            String filePath
+    ) {
+
+        FilterExpressionBuilder builder =
+                new FilterExpressionBuilder();
+
+        var filter = builder.and(
+                builder.and(
+                        builder.eq("repoOwner", owner),
+                        builder.eq("repoName", repo)
+                ),
+                builder.eq("filePath", filePath)
+        ).build();
+
+        // Remove previous chunks for this file
+        vectorStore.delete(filter);
+
+        // If the updated file has no chunks, stop here
+        if (chunks == null || chunks.isEmpty()) {
+            return;
+        }
+
+        // Convert updated chunks into Documents
+        List<Document> documents = chunks.stream()
+                .map(chunk -> new Document(
+                        chunk.content(),
+                        Map.of(
+                                "filePath", chunk.filePath(),
+                                "startLine", chunk.startLine(),
+                                "endLine", chunk.endLine(),
+                                "repoOwner", owner,
+                                "repoName", repo
+                        )
+                ))
+                .toList();
+
+        // Generate embeddings and store new documents
+        vectorStore.add(documents);
+    }
+
 }

@@ -1,16 +1,17 @@
-package com.devpilot.backend.controller;
 
+package com.devpilot.backend.controller;
 
 import com.devpilot.backend.dto.CodeChunk;
 import com.devpilot.backend.dto.RepositoryFile;
 import com.devpilot.backend.service.CodeChunkingService;
 import com.devpilot.backend.service.GitHubService;
-import com.devpilot.backend.service.VectorStoreService;
+import com.devpilot.backend.service.IncrementalIndexingService;
+import com.devpilot.backend.service.RepositoryAccessService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
-import tools.jackson.databind.JsonNode;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.annotation.RegisteredOAuth2AuthorizedClient;
+import org.springframework.web.bind.annotation.*;
+import tools.jackson.databind.JsonNode;
 
 import java.util.List;
 
@@ -19,10 +20,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class GitHubController {
 
-
     private final GitHubService gitHubService;
-    private final VectorStoreService vectorStoreService;
+    private final IncrementalIndexingService incrementalIndexingService;
+    private final CodeChunkingService codeChunkingService;
+    private final RepositoryAccessService repositoryAccessService;
 
+    // Authenticated user
     @GetMapping("/me")
     public JsonNode getAuthenticatedUser(
             @RegisteredOAuth2AuthorizedClient("github")
@@ -35,6 +38,7 @@ public class GitHubController {
         return gitHubService.getAuthenticatedUser(accessToken);
     }
 
+    // All repositories
     @GetMapping("/repos")
     public List<JsonNode> getAllRepos(
             @RegisteredOAuth2AuthorizedClient("github")
@@ -47,6 +51,7 @@ public class GitHubController {
         return gitHubService.getAllRepos(accessToken);
     }
 
+    // Repository details
     @GetMapping("/repos/{owner}/{repo}")
     public JsonNode getRepoDetails(
             @PathVariable String owner,
@@ -58,9 +63,16 @@ public class GitHubController {
                 .getAccessToken()
                 .getTokenValue();
 
-        return gitHubService.getRepoDetails(accessToken, owner, repo);
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
+
+        return gitHubService.getRepoDetails(
+                accessToken, owner, repo
+        );
     }
 
+    // Repository branches
     @GetMapping("/repos/{owner}/{repo}/branches")
     public JsonNode getBranches(
             @PathVariable String owner,
@@ -72,9 +84,16 @@ public class GitHubController {
                 .getAccessToken()
                 .getTokenValue();
 
-        return gitHubService.getBranches(accessToken, owner, repo);
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
+
+        return gitHubService.getBranches(
+                accessToken, owner, repo
+        );
     }
 
+    // Repository contents
     @GetMapping("/repos/{owner}/{repo}/contents/{path}")
     public JsonNode getContents(
             @PathVariable String owner,
@@ -87,9 +106,16 @@ public class GitHubController {
                 .getAccessToken()
                 .getTokenValue();
 
-        return gitHubService.getContents(accessToken, owner, repo, path);
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
+
+        return gitHubService.getContents(
+                accessToken, owner, repo, path
+        );
     }
 
+    // Repository root contents
     @GetMapping("/repos/{owner}/{repo}/contents")
     public JsonNode getRootContents(
             @PathVariable String owner,
@@ -101,92 +127,109 @@ public class GitHubController {
                 .getAccessToken()
                 .getTokenValue();
 
-        return gitHubService.getContents(accessToken, owner, repo, "");
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
+
+        return gitHubService.getContents(
+                accessToken, owner, repo, ""
+        );
     }
 
-
+    // Repository files
     @GetMapping("/repos/{owner}/{repo}/files")
     public List<RepositoryFile> getRepositoryFiles(
             @RegisteredOAuth2AuthorizedClient("github")
             OAuth2AuthorizedClient authorizedClient,
             @PathVariable String owner,
-            @PathVariable String repo
-    ) {
+            @PathVariable String repo) {
+
         String accessToken = authorizedClient
                 .getAccessToken()
                 .getTokenValue();
+
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
 
         return gitHubService.getRepositoryFiles(
                 accessToken, owner, repo
         );
     }
 
-    private final CodeChunkingService codeChunkingService;
-
+    // Repository chunks
     @GetMapping("/repos/{owner}/{repo}/chunks")
     public List<CodeChunk> getRepositoryChunks(
             @RegisteredOAuth2AuthorizedClient("github")
             OAuth2AuthorizedClient authorizedClient,
             @PathVariable String owner,
-            @PathVariable String repo
-    ) {
-        String accessToken = authorizedClient
-                .getAccessToken()
-                .getTokenValue();
-
-        List<RepositoryFile> files =
-                gitHubService.getRepositoryFiles(accessToken, owner, repo);
-
-        return codeChunkingService.chunkRepository(files);
-    }
-
-    @GetMapping("/repos/{owner}/{repo}/chunks/count")
-    public int getChunkCount(
-            @RegisteredOAuth2AuthorizedClient("github")
-            OAuth2AuthorizedClient authorizedClient,
-            @PathVariable String owner,
-            @PathVariable String repo
-    ) {
-        String accessToken = authorizedClient
-                .getAccessToken()
-                .getTokenValue();
-
-        List<RepositoryFile> files =
-                gitHubService.getRepositoryFiles(accessToken, owner, repo);
-
-        return codeChunkingService.chunkRepository(files).size();
-    }
-
-
-    @PostMapping("/repos/{owner}/{repo}/index")
-    public String indexRepository(
-            @RegisteredOAuth2AuthorizedClient("github")
-            OAuth2AuthorizedClient authorizedClient,
-            @PathVariable String owner,
-            @PathVariable String repo
-    ) {
+            @PathVariable String repo) {
 
         String accessToken = authorizedClient
                 .getAccessToken()
                 .getTokenValue();
 
-        // 1. Fetch repository files
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
+
         List<RepositoryFile> files =
                 gitHubService.getRepositoryFiles(
                         accessToken, owner, repo
                 );
 
-        // 2. Split files into code chunks
-        List<CodeChunk> chunks =
-                codeChunkingService.chunkRepository(files);
-
-        // 3. Replace previously indexed repository chunks
-        vectorStoreService.replaceRepositoryChunks(
-                chunks, owner, repo
-        );
-
-        return "Repository indexed successfully. Total chunks: "
-                + chunks.size();
+        return codeChunkingService.chunkRepository(files);
     }
 
+    // Chunk count
+    @GetMapping("/repos/{owner}/{repo}/chunks/count")
+    public int getChunkCount(
+            @RegisteredOAuth2AuthorizedClient("github")
+            OAuth2AuthorizedClient authorizedClient,
+            @PathVariable String owner,
+            @PathVariable String repo) {
+
+        String accessToken = authorizedClient
+                .getAccessToken()
+                .getTokenValue();
+
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
+
+        List<RepositoryFile> files =
+                gitHubService.getRepositoryFiles(
+                        accessToken, owner, repo
+                );
+
+        return codeChunkingService.chunkRepository(files).size();
+    }
+
+    // Incremental repository indexing
+    @PostMapping("/repos/{owner}/{repo}/index")
+    public String indexRepository(
+            @RegisteredOAuth2AuthorizedClient("github")
+            OAuth2AuthorizedClient authorizedClient,
+            @PathVariable String owner,
+            @PathVariable String repo) {
+
+        String accessToken = authorizedClient
+                .getAccessToken()
+                .getTokenValue();
+
+        repositoryAccessService.verifyAccess(
+                accessToken, owner, repo
+        );
+
+        List<RepositoryFile> files =
+                gitHubService.getRepositoryFiles(
+                        accessToken, owner, repo
+                );
+
+        return incrementalIndexingService.indexRepository(
+                files,
+                owner,
+                repo
+        );
+    }
 }

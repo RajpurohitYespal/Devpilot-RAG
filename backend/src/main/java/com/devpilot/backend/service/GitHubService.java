@@ -1,3 +1,4 @@
+
 package com.devpilot.backend.service;
 
 import com.devpilot.backend.dto.RepositoryFile;
@@ -22,6 +23,8 @@ public class GitHubService {
                 .build();
     }
 
+    // AUTHENTICATED USER
+
     public JsonNode getAuthenticatedUser(String accessToken) {
         return restClient.get()
                 .uri("/user")
@@ -30,6 +33,7 @@ public class GitHubService {
                 .body(JsonNode.class);
     }
 
+    // REPOSITORIES
 
     public JsonNode getRepos(String accessToken, int page, int perPage) {
         return restClient.get()
@@ -43,7 +47,26 @@ public class GitHubService {
                 .body(JsonNode.class);
     }
 
-    public JsonNode getRepoDetails(String accessToken, String owner, String repo) {
+    public List<JsonNode> getAllRepos(String accessToken) {
+        List<JsonNode> repositories = new ArrayList<>();
+        int page = 1;
+
+        while (true) {
+            JsonNode pageData = getRepos(accessToken, page, 100);
+
+            if (pageData == null || pageData.isEmpty()) {
+                break;
+            }
+
+            pageData.forEach(repositories::add);
+            page++;
+        }
+
+        return repositories;
+    }
+
+    public JsonNode getRepoDetails(
+            String accessToken, String owner, String repo) {
 
         return restClient.get()
                 .uri("/repos/{owner}/{repo}", owner, repo)
@@ -52,8 +75,9 @@ public class GitHubService {
                 .body(JsonNode.class);
     }
 
-    public JsonNode getBranches(String accessToken, String owner, String repo)
-    {
+    public JsonNode getBranches(
+            String accessToken, String owner, String repo) {
+
         return restClient.get()
                 .uri("/repos/{owner}/{repo}/branches", owner, repo)
                 .header("Authorization", "Bearer " + accessToken)
@@ -61,7 +85,13 @@ public class GitHubService {
                 .body(JsonNode.class);
     }
 
-    public JsonNode getContents(String accessToken, String owner, String repo, String path) {
+    // REPOSITORY CONTENTS
+
+    public JsonNode getContents(
+            String accessToken,
+            String owner,
+            String repo,
+            String path) {
 
         String endpoint = path == null || path.isBlank()
                 ? "/repos/{owner}/{repo}/contents"
@@ -82,34 +112,11 @@ public class GitHubService {
                 .body(JsonNode.class);
     }
 
-    public List<JsonNode> getAllRepos(String accessToken) {
-
-        List<JsonNode> repositories = new ArrayList<>();
-
-        int page = 1;
-        int perPage = 100;
-
-        while (true) {
-
-            JsonNode pageData = getRepos(accessToken, page, perPage);
-
-            if (pageData == null || pageData.isEmpty()) {
-                break;
-            }
-
-            pageData.forEach(repositories::add);
-
-            page++;
-        }
-
-        return repositories;
-    }
     public List<String> getAllFiles(
             String accessToken,
             String owner,
             String repo,
-            String path
-    ) {
+            String path) {
 
         List<String> files = new ArrayList<>();
 
@@ -120,21 +127,18 @@ public class GitHubService {
         }
 
         for (JsonNode node : contents) {
-
             String type = node.get("type").asText();
             String filePath = node.get("path").asText();
+
             if (shouldIgnoreFile(filePath)) {
                 continue;
             }
 
             if (type.equals("dir")) {
-
                 files.addAll(
                         getAllFiles(accessToken, owner, repo, filePath)
                 );
-
             } else if (type.equals("file")) {
-
                 files.add(filePath);
             }
         }
@@ -163,13 +167,14 @@ public class GitHubService {
         };
 
         for (String directory : ignoredDirectories) {
-            if (lowerPath.contains(directory + "/") ||
-                    lowerPath.equals(directory)) {
+            if (lowerPath.contains(directory + "/")
+                    || lowerPath.equals(directory)) {
                 return true;
             }
         }
 
-        String fileName = lowerPath.substring(lowerPath.lastIndexOf("/") + 1);
+        String fileName =
+                lowerPath.substring(lowerPath.lastIndexOf("/") + 1);
 
         for (String file : ignoredFiles) {
             if (fileName.equals(file)) {
@@ -185,13 +190,16 @@ public class GitHubService {
 
         return false;
     }
+
     public String getFileContent(
             String accessToken,
             String owner,
             String repo,
-            String path
-    ) {
-        JsonNode response = getContents(accessToken, owner, repo, path);
+            String path) {
+
+        JsonNode response = getContents(
+                accessToken, owner, repo, path
+        );
 
         String encodedContent = response.get("content").asText();
 
@@ -204,8 +212,8 @@ public class GitHubService {
     public List<RepositoryFile> getRepositoryFiles(
             String accessToken,
             String owner,
-            String repo
-    ) {
+            String repo) {
+
         List<RepositoryFile> repositoryFiles = new ArrayList<>();
 
         List<String> filePaths = getAllFiles(
@@ -230,5 +238,74 @@ public class GitHubService {
         return repositoryFiles;
     }
 
+    // PULL REQUESTS
 
+    // Fetch repository pull requests
+    public JsonNode getPullRequests(
+            String accessToken,
+            String owner,
+            String repo,
+            String state,
+            int page,
+            int perPage) {
+
+        return restClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/repos/{owner}/{repo}/pulls")
+                        .queryParam("state", state)
+                        .queryParam("page", page)
+                        .queryParam("per_page", perPage)
+                        .build(owner, repo))
+                .header("Authorization", "Bearer " + accessToken)
+                .retrieve()
+                .body(JsonNode.class);
+    }
+
+    // Fetch details of one pull request
+    public JsonNode getPullRequestDetails(
+            String accessToken,
+            String owner,
+            String repo,
+            int pullNumber) {
+
+        return restClient.get()
+                .uri("/repos/{owner}/{repo}/pulls/{pullNumber}",
+                        owner, repo, pullNumber)
+                .header("Authorization", "Bearer " + accessToken)
+                .retrieve()
+                .body(JsonNode.class);
+    }
+
+    // Fetch files changed in a pull request
+    public JsonNode getPullRequestFiles(
+            String accessToken,
+            String owner,
+            String repo,
+            int pullNumber) {
+
+        return restClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/repos/{owner}/{repo}/pulls/{pullNumber}/files")
+                        .queryParam("per_page", 100)
+                        .build(owner, repo, pullNumber))
+                .header("Authorization", "Bearer " + accessToken)
+                .retrieve()
+                .body(JsonNode.class);
+    }
+
+    // Fetch complete PR diff as text
+    public String getPullRequestDiff(
+            String accessToken,
+            String owner,
+            String repo,
+            int pullNumber) {
+
+        return restClient.get()
+                .uri("/repos/{owner}/{repo}/pulls/{pullNumber}",
+                        owner, repo, pullNumber)
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Accept", "application/vnd.github.diff")
+                .retrieve()
+                .body(String.class);
+    }
 }
