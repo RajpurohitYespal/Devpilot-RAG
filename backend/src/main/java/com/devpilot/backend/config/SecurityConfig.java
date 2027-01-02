@@ -29,16 +29,16 @@ public class SecurityConfig {
 
                 .csrf(csrf -> csrf.disable())
 
+                .requestCache(cache -> cache.disable())
+
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .anyRequest().authenticated()
                 )
 
                 .exceptionHandling(ex -> ex
-                        .defaultAuthenticationEntryPointFor(
-                                (request, response, exception) ->
-                                        response.sendError(HttpServletResponse.SC_UNAUTHORIZED),
-                                request -> request.getRequestURI().startsWith("/api/")
+                        .authenticationEntryPoint((request, response, exception) ->
+                                response.sendError(HttpServletResponse.SC_UNAUTHORIZED)
                         )
                 )
 
