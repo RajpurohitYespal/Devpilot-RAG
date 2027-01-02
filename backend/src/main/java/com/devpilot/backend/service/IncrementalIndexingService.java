@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -18,6 +19,39 @@ public class IncrementalIndexingService {
 
     private static final Logger log =
             LoggerFactory.getLogger(IncrementalIndexingService.class);
+
+    private static final Set<String> EXCLUDED_FILES = Set.of(
+            "uv.lock",
+            "package-lock.json",
+            "yarn.lock",
+            "pnpm-lock.yaml",
+            "poetry.lock",
+            "cargo.lock",
+            "gemfile.lock",
+            "composer.lock"
+    );
+
+    private static final Set<String> EXCLUDED_DIRECTORIES = Set.of(
+            "node_modules",
+            "dist",
+            "build",
+            "target",
+            ".venv",
+            "venv",
+            "__pycache__",
+            ".git",
+            ".next",
+            "coverage",
+            "out"
+    );
+
+    private static final Set<String> EXCLUDED_EXTENSIONS = Set.of(
+            ".png", ".jpg", ".jpeg", ".gif", ".webp",
+            ".ico", ".svg", ".pdf", ".zip", ".jar",
+            ".class", ".pyc", ".pyo", ".exe", ".dll",
+            ".so", ".bin", ".mp3", ".mp4", ".wav",
+            ".woff", ".woff2", ".ttf", ".otf"
+    );
 
     private final IndexedFileRepository indexedFileRepository;
     private final FileHashService fileHashService;
@@ -44,11 +78,21 @@ public class IncrementalIndexingService {
         log.info("Starting indexing for {}/{}", owner, repo);
 
         try {
-            log.info("Total repository files received: {}",
-                    currentFiles == null ? 0 : currentFiles.size());
+            if (currentFiles == null) {
+                currentFiles = List.of();
+            }
+
+            log.info("Total repository files received: {}", currentFiles.size());
+
+            List<RepositoryFile> indexableFiles = currentFiles.stream()
+                    .filter(this::isIndexable)
+                    .toList();
+
+            log.info("Files eligible for indexing: {}", indexableFiles.size());
+            log.info("Files skipped: {}", currentFiles.size() - indexableFiles.size());
 
             List<RepositoryFile> changedFiles =
-                    findChangedFiles(currentFiles, owner, repo);
+                    findChangedFiles(indexableFiles, owner, repo);
 
             log.info("Changed files found: {}", changedFiles.size());
 
@@ -73,8 +117,7 @@ public class IncrementalIndexingService {
                         file.path()
                 );
 
-                log.info("Successfully stored vectors for: {}",
-                        file.path());
+                log.info("Successfully stored vectors for: {}", file.path());
 
                 updateFileHashes(List.of(file), owner, repo);
 
@@ -84,7 +127,7 @@ public class IncrementalIndexingService {
                         processedCount, changedFiles.size());
             }
 
-            Set<String> currentPaths = currentFiles.stream()
+            Set<String> currentPaths = indexableFiles.stream()
                     .map(RepositoryFile::path)
                     .collect(Collectors.toSet());
 
@@ -115,6 +158,9 @@ public class IncrementalIndexingService {
                             );
 
                     deletedCount++;
+
+                    log.info("Removed excluded or deleted file: {}",
+                            indexedFile.getFilePath());
                 }
             }
 
@@ -124,7 +170,7 @@ public class IncrementalIndexingService {
             );
 
             return "Incremental indexing completed. Changed files: "
-                    + changedFiles.size()
+                    + processedCount
                     + ", Deleted files: "
                     + deletedCount;
 
@@ -136,6 +182,39 @@ public class IncrementalIndexingService {
 
             throw e;
         }
+    }
+
+    private boolean isIndexable(RepositoryFile file) {
+
+        if (file == null || file.path() == null
+                || file.content() == null
+                || file.content().isBlank()) {
+            return false;
+        }
+
+        String path = file.path().toLowerCase(Locale.ROOT);
+
+        String fileName = path.substring(path.lastIndexOf('/') + 1);
+
+        if (EXCLUDED_FILES.contains(fileName)) {
+            return false;
+        }
+
+        String[] pathParts = path.split("/");
+
+        for (String part : pathParts) {
+            if (EXCLUDED_DIRECTORIES.contains(part)) {
+                return false;
+            }
+        }
+
+        for (String extension : EXCLUDED_EXTENSIONS) {
+            if (fileName.endsWith(extension)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public List<RepositoryFile> findChangedFiles(
