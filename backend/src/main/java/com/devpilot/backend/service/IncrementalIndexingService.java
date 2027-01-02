@@ -20,6 +20,9 @@ public class IncrementalIndexingService {
     private static final Logger log =
             LoggerFactory.getLogger(IncrementalIndexingService.class);
 
+    private static final int MAX_RETRIES = 3;
+    private static final long RETRY_DELAY_MS = 40_000;
+
     private static final Set<String> EXCLUDED_FILES = Set.of(
             "uv.lock",
             "package-lock.json",
@@ -50,7 +53,9 @@ public class IncrementalIndexingService {
             ".ico", ".svg", ".pdf", ".zip", ".jar",
             ".class", ".pyc", ".pyo", ".exe", ".dll",
             ".so", ".bin", ".mp3", ".mp4", ".wav",
-            ".woff", ".woff2", ".ttf", ".otf"
+            ".woff", ".woff2", ".ttf", ".otf",
+            ".doc", ".docx", ".ppt", ".pptx",
+            ".xls", ".xlsx"
     );
 
     private final IndexedFileRepository indexedFileRepository;
@@ -89,7 +94,8 @@ public class IncrementalIndexingService {
                     .toList();
 
             log.info("Files eligible for indexing: {}", indexableFiles.size());
-            log.info("Files skipped: {}", currentFiles.size() - indexableFiles.size());
+            log.info("Files skipped: {}",
+                    currentFiles.size() - indexableFiles.size());
 
             List<RepositoryFile> changedFiles =
                     findChangedFiles(indexableFiles, owner, repo);
@@ -104,17 +110,11 @@ public class IncrementalIndexingService {
 
                 var chunks = codeChunkingService.chunkFile(file);
 
-                log.info(
-                        "Generated {} chunks for file: {}",
-                        chunks.size(),
-                        file.path()
-                );
+                log.info("Generated {} chunks for file: {}",
+                        chunks.size(), file.path());
 
-                vectorStoreService.replaceFileChunks(
-                        chunks,
-                        owner,
-                        repo,
-                        file.path()
+                storeChunksWithRetry(
+                        chunks, owner, repo, file.path()
                 );
 
                 log.info("Successfully stored vectors for: {}", file.path());
@@ -133,8 +133,7 @@ public class IncrementalIndexingService {
 
             List<IndexedFile> previouslyIndexed =
                     indexedFileRepository.findByRepoOwnerAndRepoName(
-                            owner,
-                            repo
+                            owner, repo
                     );
 
             int deletedCount = 0;
@@ -175,13 +174,77 @@ public class IncrementalIndexingService {
                     + deletedCount;
 
         } catch (Exception e) {
-            log.error(
-                    "Indexing failed for repository {}/{}",
-                    owner, repo, e
-            );
-
+            log.error("Indexing failed for repository {}/{}", owner, repo, e);
             throw e;
         }
+    }
+
+    private void storeChunksWithRetry(
+            List<com.devpilot.backend.dto.CodeChunk> chunks,
+            String owner,
+            String repo,
+            String filePath
+    ) {
+        int attempt = 0;
+
+        while (true) {
+            try {
+                vectorStoreService.replaceFileChunks(
+                        chunks, owner, repo, filePath
+                );
+                return;
+
+            } catch (RuntimeException e) {
+
+                if (!isRateLimitError(e) || attempt >= MAX_RETRIES) {
+                    throw e;
+                }
+
+                attempt++;
+
+                log.warn(
+                        "Gemini rate limit reached for {}. Retry {}/{} after {} seconds.",
+                        filePath,
+                        attempt,
+                        MAX_RETRIES,
+                        RETRY_DELAY_MS / 1000
+                );
+
+                try {
+                    Thread.sleep(RETRY_DELAY_MS);
+                } catch (InterruptedException interruptedException) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(
+                            "Indexing interrupted while waiting for Gemini quota.",
+                            interruptedException
+                    );
+                }
+            }
+        }
+    }
+
+    private boolean isRateLimitError(Throwable error) {
+
+        Throwable current = error;
+
+        while (current != null) {
+
+            String message = current.getMessage();
+
+            if (message != null) {
+                String lowerMessage = message.toLowerCase(Locale.ROOT);
+
+                if (lowerMessage.contains("429")
+                        || lowerMessage.contains("resource_exhausted")
+                        || lowerMessage.contains("quota exceeded")) {
+                    return true;
+                }
+            }
+
+            current = current.getCause();
+        }
+
+        return false;
     }
 
     private boolean isIndexable(RepositoryFile file) {
@@ -193,16 +256,13 @@ public class IncrementalIndexingService {
         }
 
         String path = file.path().toLowerCase(Locale.ROOT);
-
         String fileName = path.substring(path.lastIndexOf('/') + 1);
 
         if (EXCLUDED_FILES.contains(fileName)) {
             return false;
         }
 
-        String[] pathParts = path.split("/");
-
-        for (String part : pathParts) {
+        for (String part : path.split("/")) {
             if (EXCLUDED_DIRECTORIES.contains(part)) {
                 return false;
             }
@@ -230,9 +290,7 @@ public class IncrementalIndexingService {
 
                     return indexedFileRepository
                             .findByRepoOwnerAndRepoNameAndFilePath(
-                                    owner,
-                                    repo,
-                                    file.path()
+                                    owner, repo, file.path()
                             )
                             .map(existingFile ->
                                     !existingFile.getContentHash().equals(newHash)
@@ -255,9 +313,7 @@ public class IncrementalIndexingService {
             IndexedFile indexedFile =
                     indexedFileRepository
                             .findByRepoOwnerAndRepoNameAndFilePath(
-                                    owner,
-                                    repo,
-                                    file.path()
+                                    owner, repo, file.path()
                             )
                             .orElseGet(IndexedFile::new);
 
