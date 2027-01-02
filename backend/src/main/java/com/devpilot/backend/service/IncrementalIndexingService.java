@@ -174,7 +174,11 @@ public class IncrementalIndexingService {
                     + deletedCount;
 
         } catch (Exception e) {
-            log.error("Indexing failed for repository {}/{}", owner, repo, e);
+            log.error(
+                    "INDEXING FAILURE DETAILS: {}",
+                    e.getMessage(),
+                    e
+            );
             throw e;
         }
     }
