@@ -4,6 +4,8 @@ package com.devpilot.backend.service;
 import com.devpilot.backend.dto.RepositoryFile;
 import com.devpilot.backend.entity.IndexedFile;
 import com.devpilot.backend.repository.IndexedFileRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -13,6 +15,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class IncrementalIndexingService {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(IncrementalIndexingService.class);
 
     private final IndexedFileRepository indexedFileRepository;
     private final FileHashService fileHashService;
@@ -36,68 +41,101 @@ public class IncrementalIndexingService {
             String owner,
             String repo
     ) {
+        log.info("Starting indexing for {}/{}", owner, repo);
 
-        // 1. Identify new and modified files
-        List<RepositoryFile> changedFiles =
-                findChangedFiles(currentFiles, owner, repo);
+        try {
+            log.info("Total repository files received: {}",
+                    currentFiles == null ? 0 : currentFiles.size());
 
-        // 2. Chunk and index changed files
-        for (RepositoryFile file : changedFiles) {
+            List<RepositoryFile> changedFiles =
+                    findChangedFiles(currentFiles, owner, repo);
 
-            var chunks = codeChunkingService.chunkFile(file);
+            log.info("Changed files found: {}", changedFiles.size());
 
-            vectorStoreService.replaceFileChunks(
-                    chunks,
-                    owner,
-                    repo,
-                    file.path()
-            );
+            int processedCount = 0;
 
-            // Save hash after successful indexing
-            updateFileHashes(List.of(file), owner, repo);
-        }
+            for (RepositoryFile file : changedFiles) {
 
-        // 3. Identify deleted files
-        Set<String> currentPaths = currentFiles.stream()
-                .map(RepositoryFile::path)
-                .collect(Collectors.toSet());
+                log.info("Indexing file: {}", file.path());
 
-        List<IndexedFile> previouslyIndexed =
-                indexedFileRepository.findByRepoOwnerAndRepoName(
-                        owner,
-                        repo
+                var chunks = codeChunkingService.chunkFile(file);
+
+                log.info(
+                        "Generated {} chunks for file: {}",
+                        chunks.size(),
+                        file.path()
                 );
 
-        int deletedCount = 0;
-
-        for (IndexedFile indexedFile : previouslyIndexed) {
-
-            if (!currentPaths.contains(indexedFile.getFilePath())) {
-
-                // Remove old vectors for this file
                 vectorStoreService.replaceFileChunks(
-                        List.of(),
+                        chunks,
                         owner,
                         repo,
-                        indexedFile.getFilePath()
+                        file.path()
                 );
 
-                // Remove file tracking record
-                indexedFileRepository
-                        .deleteByRepoOwnerAndRepoNameAndFilePath(
-                                owner,
-                                repo,
-                                indexedFile.getFilePath()
-                        );
+                log.info("Successfully stored vectors for: {}",
+                        file.path());
 
-                deletedCount++;
+                updateFileHashes(List.of(file), owner, repo);
+
+                processedCount++;
+
+                log.info("Files processed: {}/{}",
+                        processedCount, changedFiles.size());
             }
-        }
 
-        return "Incremental indexing completed. Changed files: "
-                + changedFiles.size()
-                + ", Deleted files: "
-                + deletedCount;
+            Set<String> currentPaths = currentFiles.stream()
+                    .map(RepositoryFile::path)
+                    .collect(Collectors.toSet());
+
+            List<IndexedFile> previouslyIndexed =
+                    indexedFileRepository.findByRepoOwnerAndRepoName(
+                            owner,
+                            repo
+                    );
+
+            int deletedCount = 0;
+
+            for (IndexedFile indexedFile : previouslyIndexed) {
+
+                if (!currentPaths.contains(indexedFile.getFilePath())) {
+
+                    vectorStoreService.replaceFileChunks(
+                            List.of(),
+                            owner,
+                            repo,
+                            indexedFile.getFilePath()
+                    );
+
+                    indexedFileRepository
+                            .deleteByRepoOwnerAndRepoNameAndFilePath(
+                                    owner,
+                                    repo,
+                                    indexedFile.getFilePath()
+                            );
+
+                    deletedCount++;
+                }
+            }
+
+            log.info(
+                    "Indexing completed for {}/{}. Changed: {}, Deleted: {}",
+                    owner, repo, processedCount, deletedCount
+            );
+
+            return "Incremental indexing completed. Changed files: "
+                    + changedFiles.size()
+                    + ", Deleted files: "
+                    + deletedCount;
+
+        } catch (Exception e) {
+            log.error(
+                    "Indexing failed for repository {}/{}",
+                    owner, repo, e
+            );
+
+            throw e;
+        }
     }
 
     public List<RepositoryFile> findChangedFiles(
@@ -105,7 +143,6 @@ public class IncrementalIndexingService {
             String owner,
             String repo
     ) {
-
         return currentFiles.stream()
                 .filter(file -> {
 
@@ -131,7 +168,6 @@ public class IncrementalIndexingService {
             String owner,
             String repo
     ) {
-
         for (RepositoryFile file : files) {
 
             String hash =
