@@ -32,7 +32,10 @@ export default function RepositoryWorkspace({ repository }) {
     const repo = repository?.name
 
     const loadFiles = async () => {
-        if (!owner || !repo) return
+        if (!owner || !repo) {
+            setLoading(false)
+            return
+        }
 
         setLoading(true)
         setError('')
@@ -62,13 +65,10 @@ export default function RepositoryWorkspace({ repository }) {
 
         files.forEach((item) => {
             const path = item.path || item.name
-            if (!path) return
+            if (!path || typeof path !== 'string') return
 
             const parts = path.split('/')
-            const isFolder =
-                item.type === 'dir' ||
-                item.type === 'tree' ||
-                item.type === 'directory'
+            const isFolder = ['dir', 'tree', 'directory'].includes(item.type)
 
             const folderParts = isFolder ? parts : parts.slice(0, -1)
 
@@ -77,7 +77,11 @@ export default function RepositoryWorkspace({ repository }) {
             }
 
             if (!isFolder) {
-                fileItems.push({ ...item, path })
+                fileItems.push({
+                    ...item,
+                    path,
+                    name: item.name || parts[parts.length - 1],
+                })
             }
         })
 
@@ -95,7 +99,9 @@ export default function RepositoryWorkspace({ repository }) {
             if (a.type === 'dir' && b.type !== 'dir') return -1
             if (a.type !== 'dir' && b.type === 'dir') return 1
 
-            return a.name.localeCompare(b.name)
+            return (a.name || a.path || '').localeCompare(
+                b.name || b.path || ''
+            )
         })
     }, [files])
 
@@ -132,11 +138,12 @@ export default function RepositoryWorkspace({ repository }) {
 
         const branch = repository.default_branch || 'HEAD'
         const type = item.type === 'dir' ? 'tree' : 'blob'
-
-        return `https://github.com/${owner}/${repo}/${type}/${branch}/${item.path
+        const encodedPath = item.path
             .split('/')
             .map(encodeURIComponent)
-            .join('/')}`
+            .join('/')
+
+        return `https://github.com/${owner}/${repo}/${type}/${branch}/${encodedPath}`
     }
 
     if (loading) {
@@ -198,7 +205,7 @@ export default function RepositoryWorkspace({ repository }) {
                     </div>
 
                     {visibleItems.map((item) => {
-                        const isFolder = item.type === 'dir' || item.type === 'tree'
+                        const isFolder = ['dir', 'tree', 'directory'].includes(item.type)
                         const depth = item.path.split('/').length - 1
                         const expanded = expandedFolders[item.path] !== false
 
@@ -218,14 +225,12 @@ export default function RepositoryWorkspace({ repository }) {
                                         ) : (
                                             <ChevronRight size={15} />
                                         )}
-
                                         {expanded ? (
                                             <FolderOpen size={16} />
                                         ) : (
                                             <Folder size={16} />
                                         )}
-
-                                        <span>{item.name}</span>
+                                        <span>{item.name || item.path.split('/').pop()}</span>
                                     </button>
                                 ) : (
                                     <a
