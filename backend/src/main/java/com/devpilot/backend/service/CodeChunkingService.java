@@ -22,7 +22,13 @@ public class CodeChunkingService {
             return chunks;
         }
 
-        String[] lines = file.content().split("\\R", -1);
+        String cleanContent = file.content().replace("\u0000", "");
+
+        if (cleanContent.isBlank()) {
+            return chunks;
+        }
+
+        String[] lines = cleanContent.split("\\R", -1);
 
         StringBuilder currentChunk = new StringBuilder();
         int chunkStartLine = 1;
