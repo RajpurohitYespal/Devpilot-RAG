@@ -3,6 +3,7 @@ package com.devpilot.backend.repository;
 
 import com.devpilot.backend.entity.IndexedFile;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +22,7 @@ public interface IndexedFileRepository
             String repoName
     );
 
+    @Transactional
     void deleteByRepoOwnerAndRepoNameAndFilePath(
             String repoOwner,
             String repoName,
